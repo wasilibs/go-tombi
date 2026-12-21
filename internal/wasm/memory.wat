@@ -1,1 +1,1 @@
-(module (memory (export "memory") 37 16384 shared))
+(module (memory (export "memory") 38 16384 shared))

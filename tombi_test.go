@@ -128,6 +128,7 @@ func TestFetchSchema(t *testing.T) {
 		_, _ = w.Write([]byte(schema))
 	}))
 	defer srv.Close()
+	t.Setenv("TOMBI_SCHEMA_TRUSTED_HOSTS", "127.0.0.1,[::1]")
 
 	dir := t.TempDir()
 	// Disable the schemastore catalog so the only fetch is the explicit schema.
