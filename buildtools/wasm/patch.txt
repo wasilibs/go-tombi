@@ -197,10 +197,10 @@ index 4b70cdb4a..9d38f6917 100644
      static DIRECTORIES: std::sync::OnceLock<std::sync::RwLock<std::collections::HashSet<PathBuf>>> =
          std::sync::OnceLock::new();
 diff --git a/crates/tombi-future/Cargo.toml b/crates/tombi-future/Cargo.toml
-index c74ce15ff..a8a7eb92a 100644
+index 52398cdf3..12d1b228f 100644
 --- a/crates/tombi-future/Cargo.toml
 +++ b/crates/tombi-future/Cargo.toml
-@@ -10,7 +10,7 @@ license.workspace = true
+@@ -15,7 +15,7 @@ wasm-send = ["dep:send_wrapper"]
  futures.workspace = true
  send_wrapper = { workspace = true, optional = true }
  
@@ -240,16 +240,19 @@ index 8cc5c30cf..452febd78 100644
 +))]
  pub use on_wasm::*;
 diff --git a/crates/tombi-glob/src/walk_dir.rs b/crates/tombi-glob/src/walk_dir.rs
-index d02ee9df0..da220f9d7 100644
+index 227295a99..e847fec36 100644
 --- a/crates/tombi-glob/src/walk_dir.rs
 +++ b/crates/tombi-glob/src/walk_dir.rs
-@@ -1,4 +1,4 @@
+@@ -1,6 +1,6 @@
 -#[cfg(not(target_family = "wasm"))]
 +#[cfg(any(not(target_family = "wasm"), target_os = "wasi"))]
  use ignore::WalkBuilder;
+-#[cfg(target_family = "wasm")]
++#[cfg(all(target_family = "wasm", not(target_os = "wasi")))]
+ use ignore::gitignore::{Gitignore, GitignoreBuilder};
  use std::path::{Path, PathBuf};
  #[cfg(not(target_family = "wasm"))]
-@@ -43,7 +43,7 @@ impl WalkDir {
+@@ -55,7 +55,7 @@ impl WalkDir {
      }
  
      /// Walk the directory asynchronously and return matching file paths.
@@ -258,7 +261,7 @@ index d02ee9df0..da220f9d7 100644
      pub async fn walk(self) -> Result<Vec<PathBuf>, crate::Error> {
          let root_path = &self.root;
  
-@@ -62,8 +62,6 @@ impl WalkDir {
+@@ -74,8 +74,6 @@ impl WalkDir {
              return Ok(Vec::new());
          }
  
@@ -267,7 +270,7 @@ index d02ee9df0..da220f9d7 100644
          let mut builder = WalkBuilder::new(root_path);
          let respect_ignore_files = self.options.respect_ignore_files.value();
          builder
-@@ -79,65 +77,98 @@ impl WalkDir {
+@@ -91,65 +89,98 @@ impl WalkDir {
                      .file_type()
                      .is_some_and(|file_type| file_type.is_dir())
                      || !is_vcs_metadata_dir(entry.path())
@@ -412,49 +415,62 @@ index d02ee9df0..da220f9d7 100644
      pub async fn walk(self) -> Result<Vec<PathBuf>, crate::Error> {
          let root_path = self.root;
          if !tombi_fs::is_file(&root_path) && !tombi_fs::is_dir(&root_path) {
+@@ -208,7 +239,7 @@ impl WalkDir {
+ }
+
+ /// Returns whether an existing path is excluded by repository ignore files.
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(any(not(target_family = "wasm"), target_os = "wasi"))]
+ pub fn is_path_ignored(root: &Path, path: &Path) -> bool {
+     let mut builder = WalkBuilder::new(root);
+     builder.hidden(false).git_global(false);
+@@ -223,7 +254,7 @@ pub fn is_path_ignored(root: &Path, path: &Path) -> bool {
+ }
+
+ /// Returns whether an existing path is excluded by repository ignore files.
+-#[cfg(target_family = "wasm")]
++#[cfg(all(target_family = "wasm", not(target_os = "wasi")))]
+ pub fn is_path_ignored(root: &Path, path: &Path) -> bool {
+     let root = tombi_fs::normalize(root);
+     let path = tombi_fs::normalize(path);
 diff --git a/crates/tombi-schema-store/Cargo.toml b/crates/tombi-schema-store/Cargo.toml
-index cd11b3e2c..9ed212880 100644
+index 0fac6f75b..7102bb4b9 100644
 --- a/crates/tombi-schema-store/Cargo.toml
 +++ b/crates/tombi-schema-store/Cargo.toml
-@@ -13,7 +13,6 @@ glob.workspace = true
- gloo-net = { workspace = true, optional = true }
+@@ -30,7 +30,6 @@ gloo-net = { workspace = true, optional = true }
  itertools.workspace = true
  log.workspace = true
+ parking_lot.workspace = true
 -reqwest = { workspace = true, optional = true }
  serde.workspace = true
  serde_json.workspace = true
- thiserror.workspace = true
-@@ -33,6 +32,9 @@ tombi-text.workspace = true
- tombi-uri.workspace = true
- tombi-x-keyword.workspace = true
- 
-+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ sha2.workspace = true
+@@ -65,6 +64,7 @@ tombi-test-lib.workspace = true
+ [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ http = { workspace = true, optional = true }
+ hyper-util = { workspace = true, optional = true }
 +reqwest = { workspace = true, optional = true }
-+
- [dev-dependencies]
- pretty_assertions.workspace = true
- reqwest = { workspace = true, features = ["blocking"] }
+ tokio = { workspace = true, features = ["process", "time"] }
+
+ [target.'cfg(target_os = "macos")'.dependencies]
 diff --git a/crates/tombi-schema-store/src/http_client.rs b/crates/tombi-schema-store/src/http_client.rs
-index f77b33304..7cf33c104 100644
+index 2d21d9406..af903f4c4 100644
 --- a/crates/tombi-schema-store/src/http_client.rs
 +++ b/crates/tombi-schema-store/src/http_client.rs
-@@ -21,14 +21,19 @@ fn http_timeout_secs() -> u64 {
-         .unwrap_or(DEFAULT_HTTP_TIMEOUT)
- }
+@@ -64,16 +64,16 @@ fn http_timeout_secs() -> u64 {
  
+ #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+ mod github_credentials;
 -#[cfg(feature = "reqwest")]
 +#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
  mod reqwest_client;
+ #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+ mod system_proxy;
 -#[cfg(feature = "reqwest")]
 +#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
  pub use reqwest_client::ReqwestHttpClient;
  
 -#[cfg(all(feature = "gloo-net", target_arch = "wasm32"))]
-+#[cfg(target_os = "wasi")]
-+mod wasi_host_client;
-+#[cfg(target_os = "wasi")]
-+pub use wasi_host_client::WasiHostHttpClient;
-+
 +#[cfg(all(feature = "gloo-net", target_arch = "wasm32", not(target_os = "wasi")))]
  mod gloo_net_client;
 -#[cfg(all(feature = "gloo-net", target_arch = "wasm32"))]
@@ -462,7 +478,7 @@ index f77b33304..7cf33c104 100644
  pub use gloo_net_client::GlooNetHttpClient;
  
  #[cfg(all(
-@@ -38,36 +43,52 @@ pub use gloo_net_client::GlooNetHttpClient;
+@@ -83,29 +83,43 @@ pub use gloo_net_client::GlooNetHttpClient;
  ))]
  compile_error!("the gloo-net HTTP client is only available on wasm32 targets");
  
@@ -478,14 +494,16 @@ index f77b33304..7cf33c104 100644
  pub type DefaultHttpClient = GlooNetHttpClient;
  
 +#[cfg(target_os = "wasi")]
-+pub type DefaultHttpClient = WasiHostHttpClient;
++mod wasi_host_client;
++#[cfg(target_os = "wasi")]
++pub type DefaultHttpClient = wasi_host_client::WasiHostHttpClient;
 +
  // Provide a stub when no built-in client feature is enabled. This keeps the
  // trait usable for callers that inject their own client.
 -#[cfg(not(any(feature = "reqwest", all(feature = "gloo-net", target_arch = "wasm32"))))]
 +#[cfg(not(any(
 +    all(feature = "reqwest", not(target_arch = "wasm32")),
-+    all(feature = "gloo-net", target_arch = "wasm32", not(target_os = "wasi")),
++    all(feature = "gloo-net", target_arch = "wasm32"),
 +    target_os = "wasi"
 +)))]
  #[derive(Debug, Clone)]
@@ -494,7 +512,7 @@ index f77b33304..7cf33c104 100644
 -#[cfg(not(any(feature = "reqwest", all(feature = "gloo-net", target_arch = "wasm32"))))]
 +#[cfg(not(any(
 +    all(feature = "reqwest", not(target_arch = "wasm32")),
-+    all(feature = "gloo-net", target_arch = "wasm32", not(target_os = "wasi")),
++    all(feature = "gloo-net", target_arch = "wasm32"),
 +    target_os = "wasi"
 +)))]
  impl Default for DefaultHttpClient {
@@ -506,19 +524,20 @@ index f77b33304..7cf33c104 100644
 -#[cfg(not(any(feature = "reqwest", all(feature = "gloo-net", target_arch = "wasm32"))))]
 +#[cfg(not(any(
 +    all(feature = "reqwest", not(target_arch = "wasm32")),
-+    all(feature = "gloo-net", target_arch = "wasm32", not(target_os = "wasi")),
++    all(feature = "gloo-net", target_arch = "wasm32"),
 +    target_os = "wasi"
 +)))]
  impl DefaultHttpClient {
      pub fn new() -> Self {
          Self
+@@ -119,7 +133,11 @@ impl DefaultHttpClient {
      }
  }
  
 -#[cfg(not(any(feature = "reqwest", all(feature = "gloo-net", target_arch = "wasm32"))))]
 +#[cfg(not(any(
 +    all(feature = "reqwest", not(target_arch = "wasm32")),
-+    all(feature = "gloo-net", target_arch = "wasm32", not(target_os = "wasi")),
++    all(feature = "gloo-net", target_arch = "wasm32"),
 +    target_os = "wasi"
 +)))]
  impl HttpClient for DefaultHttpClient {
@@ -526,11 +545,13 @@ index f77b33304..7cf33c104 100644
          use tombi_future::Boxable;
 diff --git a/crates/tombi-schema-store/src/http_client/wasi_host_client.rs b/crates/tombi-schema-store/src/http_client/wasi_host_client.rs
 new file mode 100644
-index 000000000..803f2d5f5
+index 000000000..8d99e238c
 --- /dev/null
 +++ b/crates/tombi-schema-store/src/http_client/wasi_host_client.rs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,104 @@
++use crate::schema_fetch_policy::SchemaFetchPolicy;
 +use bytes::Bytes;
++use std::sync::Arc;
 +use tombi_future::Boxable;
 +
 +use crate::http_client::{FetchError, HttpClient, HttpFuture};
@@ -551,18 +572,45 @@ index 000000000..803f2d5f5
 +    }
 +}
 +
-+#[derive(Debug, Clone, Default)]
-+pub struct WasiHostHttpClient;
++#[derive(Debug, Clone)]
++pub struct WasiHostHttpClient {
++    policy: Arc<SchemaFetchPolicy>,
++}
++
++impl Default for WasiHostHttpClient {
++    fn default() -> Self {
++        Self::new()
++    }
++}
 +
 +impl WasiHostHttpClient {
 +    pub fn new() -> Self {
-+        Self
++        Self::with_options(&crate::Options::default())
++    }
++
++    /// Create a client whose trust policy is the environment plus `options`.
++    pub fn with_options(options: &crate::Options) -> Self {
++        Self::with_policy(Arc::new(SchemaFetchPolicy::from_options(options)))
++    }
++
++    pub(crate) fn with_policy(policy: Arc<SchemaFetchPolicy>) -> Self {
++        Self { policy }
 +    }
 +}
 +
 +impl HttpClient for WasiHostHttpClient {
 +    fn get_bytes<'a>(&'a self, url: &'a str) -> HttpFuture<'a, Result<Bytes, FetchError>> {
 +        async move {
++            let parsed_url =
++                <tombi_uri::Uri as std::str::FromStr>::from_str(url).map_err(|err| {
++                    FetchError::FetchFailed {
++                        reason: err.to_string(),
++                    }
++                })?;
++            self.policy
++                .check_http_url(&parsed_url)
++                .map_err(FetchError::from)?;
++
 +            let mut out_ptr = 0;
 +            let mut out_len = 0;
 +            // SAFETY: the pointers reference live locals and the URL remains
@@ -606,54 +654,63 @@ index 000000000..803f2d5f5
 +    }
 +}
 diff --git a/rust/tombi-cli/Cargo.toml b/rust/tombi-cli/Cargo.toml
-index f9b5cc64e..ef51ce3fd 100644
+index e23e0ff46..0b9c74f7b 100644
 --- a/rust/tombi-cli/Cargo.toml
 +++ b/rust/tombi-cli/Cargo.toml
-@@ -21,7 +21,6 @@ nu-ansi-term.workspace = true
- serde_tombi.workspace = true
+@@ -24,7 +24,7 @@ serde_tombi.workspace = true
+ sha2.workspace = true
  similar = { workspace = true, features = ["inline"] }
  thiserror.workspace = true
 -tokio = { workspace = true, features = ["io-std", "macros", "rt", "sync"] }
++tokio = { workspace = true, features = ["macros", "rt", "sync"] }
  tombi-cache.workspace = true
  tombi-cli-options.workspace = true
  tombi-config.workspace = true
-@@ -29,11 +28,18 @@ tombi-diagnostic.workspace = true
- tombi-formatter.workspace = true
+@@ -33,13 +33,20 @@ tombi-formatter.workspace = true
+ tombi-fs.workspace = true
  tombi-glob.workspace = true
  tombi-linter.workspace = true
 -tombi-lsp.workspace = true
+ tombi-parser.workspace = true
  tombi-schema-store = { workspace = true, features = ["native"] }
+ tombi-text = { workspace = true, features = ["lsp"] }
++tower-lsp-server.workspace = true
 +
 +[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-+tokio = { workspace = true, features = ["io-std", "macros", "rt", "sync"] }
++tokio = { workspace = true, features = ["io-std"] }
 +tombi-lsp.workspace = true
  tower.workspace = true
- tower-lsp = { workspace = true, features = ["runtime-tokio"] }
+ tower-lsp-server = { workspace = true, features = ["runtime-tokio"] }
  
 +[target.'cfg(target_arch = "wasm32")'.dependencies]
 +serde_tombi = { workspace = true, features = ["wasm"] }
-+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 +
  [dev-dependencies]
- tokio = { workspace = true, features = ["io-util", "time"] }
- 
+ pretty_assertions.workspace = true
+ tempfile.workspace = true
 diff --git a/rust/tombi-cli/src/app.rs b/rust/tombi-cli/src/app.rs
-index e00bb8922..cdf50ce74 100644
+index bc7557773..7df32ace7 100644
 --- a/rust/tombi-cli/src/app.rs
 +++ b/rust/tombi-cli/src/app.rs
-@@ -66,6 +66,7 @@ pub fn run(args: impl Into<Args>) -> Result<(), crate::Error> {
+@@ -89,9 +89,11 @@ pub fn run(args: impl Into<Args>) -> Result<(), crate::Error> {
+         .init();
+
      match args.subcommand {
-         command::TomlCommand::Format(args) => command::format::run(args),
-         command::TomlCommand::Lint(args) => command::lint::run(args),
++        #[cfg(not(target_arch = "wasm32"))]
+         command::TomlCommand::Cache(args) => command::cache::run(args),
+         command::TomlCommand::Format(args) => command::format::run(args, quiet),
+         command::TomlCommand::Lint(args) => command::lint::run(args, quiet),
 +        #[cfg(not(target_arch = "wasm32"))]
          command::TomlCommand::Lsp(args) => command::lsp::run(args),
          command::TomlCommand::Completion(args) => command::completion::run(args),
      }
 diff --git a/rust/tombi-cli/src/app/command.rs b/rust/tombi-cli/src/app/command.rs
-index 82be18bd2..739303d29 100644
+index 9725373f4..5ec581b36 100644
 --- a/rust/tombi-cli/src/app/command.rs
 +++ b/rust/tombi-cli/src/app/command.rs
-@@ -1,6 +1,7 @@
+@@ -1,7 +1,9 @@
++#[cfg(not(target_arch = "wasm32"))]
+ pub mod cache;
  pub mod completion;
  pub mod format;
  pub mod lint;
@@ -661,7 +718,7 @@ index 82be18bd2..739303d29 100644
  pub mod lsp;
  
  #[derive(clap::Subcommand)]
-@@ -11,6 +12,7 @@ pub enum TomlCommand {
+@@ -12,9 +14,11 @@ pub enum TomlCommand {
      #[command(alias = "check")]
      Lint(lint::Args),
  
@@ -669,7 +726,11 @@ index 82be18bd2..739303d29 100644
      #[command(alias = "serve")]
      Lsp(lsp::Args),
  
-@@ -23,6 +25,7 @@ pub(super) fn max_concurrency() -> usize {
++    #[cfg(not(target_arch = "wasm32"))]
+     Cache(cache::Args),
+
+     Completion(completion::Args),
+@@ -26,6 +30,7 @@ pub(super) fn max_concurrency() -> usize {
          .unwrap_or(1)
  }
  
@@ -677,7 +738,7 @@ index 82be18bd2..739303d29 100644
  pub(super) fn runtime(single_threaded: bool) -> std::io::Result<tokio::runtime::Runtime> {
      let mut builder = if single_threaded {
          tokio::runtime::Builder::new_current_thread()
-@@ -32,6 +35,11 @@ pub(super) fn runtime(single_threaded: bool) -> std::io::Result<tokio::runtime::
+@@ -35,6 +40,11 @@ pub(super) fn runtime(single_threaded: bool) -> std::io::Result<tokio::runtime::
      builder.enable_all().build()
  }
  
@@ -686,264 +747,165 @@ index 82be18bd2..739303d29 100644
 +    tokio::runtime::Builder::new_current_thread().build()
 +}
 +
- pub(super) fn file_open_error(
-     source_path: std::path::PathBuf,
-     error: std::io::Error,
+ /// The files that are read by the command: the config file and the found files.
+ pub(super) fn input_paths<'a>(
+     input: &'a tombi_glob::FileSearch,
 diff --git a/rust/tombi-cli/src/app/command/format.rs b/rust/tombi-cli/src/app/command/format.rs
-index 1f8cafece..018544278 100644
+index c5de20efe..f95a6e716 100644
 --- a/rust/tombi-cli/src/app/command/format.rs
 +++ b/rust/tombi-cli/src/app/command/format.rs
-@@ -1,6 +1,7 @@
- use itertools::Itertools;
+@@ -1,6 +1,15 @@
  use nu_ansi_term::{Color, Style};
  use similar::{ChangeTag, TextDiff};
+-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
++#[cfg(target_arch = "wasm32")]
++use std::{
++    fs,
++    io::{self, Read, Seek, Write},
++};
 +#[cfg(not(target_arch = "wasm32"))]
- use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
++use tokio::{
++    fs,
++    io::{self, AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
++};
  use tombi_config::{FormatOptions, TomlVersion};
- use tombi_diagnostic::{Diagnostic, Print};
-@@ -446,33 +447,45 @@ fn eprint_diff(source: &str, formatted: &str) {
+ use tombi_diagnostic::Print;
+ use tombi_glob::{FileInputType, FileSearch, FileSearchEntry};
+@@ -533,25 +542,25 @@ fn eprint_diff(source: &str, formatted: &str) {
  
  enum FormatFile {
      Stdin {
 -        stdin: tokio::io::Stdin,
++        stdin: io::Stdin,
          filename: Option<std::path::PathBuf>,
      },
      File {
          path: std::path::PathBuf,
-+        #[cfg(not(target_arch = "wasm32"))]
-         file: tokio::fs::File,
-+        #[cfg(target_arch = "wasm32")]
-+        file: std::fs::File,
+-        file: tokio::fs::File,
++        file: fs::File,
      },
  }
  
  impl FormatFile {
      fn from_stdin(filename: Option<std::path::PathBuf>) -> Self {
--        Self::Stdin {
+         Self::Stdin {
 -            stdin: tokio::io::stdin(),
--            filename,
--        }
-+        Self::Stdin { filename }
++            stdin: io::stdin(),
+             filename,
+         }
      }
  
      async fn from_file(path: &std::path::Path, read_only: bool) -> std::io::Result<Self> {
 -        let mut options = tokio::fs::OpenOptions::new();
--        options.read(true);
--        if !read_only {
--            options.write(true);
--        }
-+        #[cfg(not(target_arch = "wasm32"))]
-+        let file = {
-+            let mut options = tokio::fs::OpenOptions::new();
-+            options.read(true);
-+            if !read_only {
-+                options.write(true);
-+            }
-+            options.open(path).await?
-+        };
-+        #[cfg(target_arch = "wasm32")]
-+        let file = {
-+            let mut options = std::fs::OpenOptions::new();
-+            options.read(true);
-+            if !read_only {
-+                options.write(true);
-+            }
-+            options.open(path)?
-+        };
++        let mut options = fs::OpenOptions::new();
+         options.read(true);
+         if !read_only {
+             options.write(true);
+@@ -559,7 +568,10 @@ impl FormatFile {
  
          Ok(Self::File {
              path: path.to_owned(),
--            file: options.open(path).await?,
-+            file,
++            #[cfg(not(target_arch = "wasm32"))]
+             file: options.open(path).await?,
++            #[cfg(target_arch = "wasm32")]
++            file: options.open(path)?,
          })
      }
  
-@@ -488,23 +501,72 @@ impl FormatFile {
-         match self {
-             Self::Stdin { .. } => Ok(()),
-             Self::File { file, .. } => {
--                file.seek(std::io::SeekFrom::Start(0)).await?;
--                file.set_len(0).await
-+                #[cfg(not(target_arch = "wasm32"))]
-+                {
-+                    file.seek(std::io::SeekFrom::Start(0)).await?;
-+                    file.set_len(0).await
-+                }
-+                #[cfg(target_arch = "wasm32")]
-+                {
-+                    use std::io::Seek;
-+                    file.seek(std::io::SeekFrom::Start(0))?;
-+                    file.set_len(0)
-+                }
-             }
+@@ -571,6 +583,15 @@ impl FormatFile {
          }
      }
  
++    #[cfg(target_arch = "wasm32")]
++    async fn read_to_string(&mut self, buf: &mut String) -> std::io::Result<usize> {
++        match self {
++            Self::Stdin { stdin, .. } => stdin.read_to_string(buf),
++            Self::File { file, .. } => file.read_to_string(buf),
++        }
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
      async fn read_to_string(&mut self, buf: &mut String) -> std::io::Result<usize> {
          match self {
--            Self::Stdin { stdin, .. } => stdin.read_to_string(buf).await,
--            Self::File { file, .. } => file.read_to_string(buf).await,
-+            Self::Stdin { .. } => {
-+                #[cfg(not(target_arch = "wasm32"))]
-+                {
-+                    tokio::io::stdin().read_to_string(buf).await
-+                }
-+                #[cfg(target_arch = "wasm32")]
-+                {
-+                    use std::io::Read;
-+                    std::io::stdin().read_to_string(buf)
-+                }
-+            }
-+            Self::File { file, .. } => {
-+                #[cfg(not(target_arch = "wasm32"))]
-+                {
-+                    file.read_to_string(buf).await
-+                }
-+                #[cfg(target_arch = "wasm32")]
-+                {
-+                    use std::io::Read;
-+                    file.read_to_string(buf)
-+                }
-+            }
+             Self::Stdin { stdin, .. } => stdin.read_to_string(buf).await,
+@@ -578,11 +599,24 @@ impl FormatFile {
          }
      }
  
-     async fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
++    #[cfg(target_arch = "wasm32")]
++    async fn write_formatted(&mut self, buf: &[u8]) -> std::io::Result<()> {
++        match self {
++            Self::Stdin { .. } => io::stdout().write_all(buf),
++            Self::File { file, .. } => {
++                file.rewind()?;
++                file.write_all(buf)?;
++                file.set_len(buf.len() as u64)
++            }
++        }
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
+     /// Overwrites the file from the start and truncates it only after the write succeeded,
+     /// so a failed write does not leave the file empty.
+     async fn write_formatted(&mut self, buf: &[u8]) -> std::io::Result<()> {
          match self {
 -            Self::Stdin { .. } => tokio::io::stdout().write_all(buf).await,
--            Self::File { file, .. } => file.write_all(buf).await,
-+            Self::Stdin { .. } => {
-+                #[cfg(not(target_arch = "wasm32"))]
-+                {
-+                    tokio::io::stdout().write_all(buf).await
-+                }
-+                #[cfg(target_arch = "wasm32")]
-+                {
-+                    use std::io::Write;
-+                    std::io::stdout().write_all(buf)
-+                }
-+            }
-+            Self::File { file, .. } => {
-+                #[cfg(not(target_arch = "wasm32"))]
-+                {
-+                    file.write_all(buf).await
-+                }
-+                #[cfg(target_arch = "wasm32")]
-+                {
-+                    use std::io::Write;
-+                    file.write_all(buf)
-+                }
-+            }
-         }
-     }
- }
++            Self::Stdin { .. } => io::stdout().write_all(buf).await,
+             Self::File { file, .. } => {
+                 file.seek(std::io::SeekFrom::Start(0)).await?;
+                 file.write_all(buf).await?;
 diff --git a/rust/tombi-cli/src/app/command/lint.rs b/rust/tombi-cli/src/app/command/lint.rs
-index 7f7228c7e..9babd5f92 100644
+index 31b38291c..16523dc0e 100644
 --- a/rust/tombi-cli/src/app/command/lint.rs
 +++ b/rust/tombi-cli/src/app/command/lint.rs
-@@ -1,3 +1,4 @@
+@@ -1,4 +1,7 @@
+-use tokio::io::AsyncReadExt;
++#[cfg(target_arch = "wasm32")]
++use std::io::{Read, stdin};
 +#[cfg(not(target_arch = "wasm32"))]
- use tokio::io::AsyncReadExt;
++use tokio::io::{AsyncReadExt as Read, stdin};
  use tombi_config::{LintOptions, TomlVersion};
  use tombi_diagnostic::{Diagnostic, Print};
-@@ -163,17 +164,27 @@ where
-                     return Ok(summary);
+ use tombi_glob::{FileInputType, FileSearch, FileSearchEntry};
+@@ -223,7 +226,7 @@ where
                  };
  
--                if lint_file(
+                 let result = lint_file(
 -                    tokio::io::stdin(),
--                    printer,
--                    stdin_path,
--                    toml_version,
--                    &lint_options,
--                    &schema_store,
--                    args.error_on_warnings,
--                )
--                .await
--                {
-+                #[cfg(not(target_arch = "wasm32"))]
-+                let stdin_reader = tokio::io::stdin();
-+                #[cfg(target_arch = "wasm32")]
-+                let stdin_reader = std::io::stdin();
-+
-+                let success = match read_source(stdin_reader).await {
-+                    Ok(source) => {
-+                        lint_file(
-+                            source,
-+                            printer,
-+                            stdin_path,
-+                            toml_version,
-+                            &lint_options,
-+                            &schema_store,
-+                            args.error_on_warnings,
-+                        )
-+                        .await
-+                    }
-+                    Err(_) => false,
-+                };
-+                if success {
-                     summary.success_num += 1;
-                 } else {
-                     summary.error_num += 1;
-@@ -209,13 +220,19 @@ where
-                             let schema_store = schema_store.clone();
++                    stdin(),
+                     stdin_path,
+                     toml_version,
+                     &lint_options,
+@@ -270,7 +273,11 @@ where
+                             let extensions_options = config.extensions_lint_options();
  
                              tasks.spawn(async move {
+-                                match tokio::fs::File::open(&source_path).await {
 +                                #[cfg(not(target_arch = "wasm32"))]
-                                 let file =
-                                     tokio::fs::File::open(&source_path).await.map_err(|error| {
-                                         super::file_open_error(source_path.clone(), error)
-                                     })?;
++                                let file = tokio::fs::File::open(&source_path).await;
 +                                #[cfg(target_arch = "wasm32")]
-+                                let file = std::fs::File::open(&source_path).map_err(|error| {
-+                                    super::file_open_error(source_path.clone(), error)
-+                                })?;
-+                                let source = read_source(file).await.map_err(crate::Error::Io)?;
- 
-                                 Ok(lint_file(
--                                    file,
-+                                    source,
-                                     printer,
-                                     Some(source_path.as_ref()),
-                                     toml_version,
-@@ -251,8 +268,22 @@ where
-     })
- }
- 
--async fn lint_file<R, P>(
--    mut reader: R,
-+#[cfg(not(target_arch = "wasm32"))]
-+async fn read_source(mut reader: impl AsyncReadExt + Unpin + Send) -> std::io::Result<String> {
-+    let mut source = String::new();
-+    reader.read_to_string(&mut source).await?;
-+    Ok(source)
-+}
-+
-+#[cfg(target_arch = "wasm32")]
-+async fn read_source(mut reader: impl std::io::Read) -> std::io::Result<String> {
-+    let mut source = String::new();
-+    reader.read_to_string(&mut source)?;
-+    Ok(source)
-+}
-+
-+async fn lint_file<P>(
-+    source: String,
-     mut printer: P,
-     source_path: Option<&std::path::Path>,
-     toml_version: TomlVersion,
-@@ -264,12 +295,7 @@ where
-     Diagnostic: Print<P>,
-     crate::Error: Print<P>,
-     P: Send,
++                                let file = std::fs::File::open(&source_path);
++                                match file {
+                                     Ok(file) => {
+                                         lint_file(
+                                             file,
+@@ -328,10 +335,14 @@ async fn lint_file<R>(
+     encoding: tombi_text::EncodingKind,
+ ) -> LintedFile
+ where
 -    R: AsyncReadExt + Unpin + Send,
++    R: Read + Unpin + Send,
  {
--    let mut source = String::new();
--    if reader.read_to_string(&mut source).await.is_err() {
--        return false;
--    }
-     let Err(diagnostics) = tombi_linter::Linter::new(
-         toml_version,
-         lint_options,
+     let mut source = String::new();
+-    if let Err(error) = reader.read_to_string(&mut source).await {
++    #[cfg(not(target_arch = "wasm32"))]
++    let result = reader.read_to_string(&mut source).await;
++    #[cfg(target_arch = "wasm32")]
++    let result = reader.read_to_string(&mut source);
++    if let Err(error) = result {
+         return LintedFile::failed(source_path, crate::Error::read_failed(source_path, error));
+     }
+
 diff --git a/rust/tombi-cli/src/main.rs b/rust/tombi-cli/src/main.rs
 index f4d3e4bcb..1acfd9f94 100644
 --- a/rust/tombi-cli/src/main.rs
